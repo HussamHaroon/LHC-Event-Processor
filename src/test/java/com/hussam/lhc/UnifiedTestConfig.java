@@ -105,5 +105,10 @@ public class UnifiedTestConfig {
         public int getQueueDepth() {
             return 0;
         }
+
+        @Override
+        public boolean isDatabaseAvailable() {
+            return true;
+        }
     }
 }

@@ -14,7 +14,7 @@ import java.util.logging.Logger;
 /**
  * Consumer thread that filters and batches high-energy particle events.
  * <p>
- * Filters out low-energy events early to reduce database load by ~55%.
+ * Filters out low-energy events early to reduce the number of database writes.
  * Batches high-energy events for efficient database inserts.
  * </p>
  */
@@ -59,6 +59,7 @@ public class EventConsumer implements Runnable {
     @Override
     public void run() {
         LOGGER.info(String.format("Consumer %d started, threshold: %.1f GeV", consumerId, ENERGY_THRESHOLD));
+        // Kept outside the try block so that a failure can report the size of the batch.
         List<ParticleEvent> batchBuffer = new ArrayList<>(BATCH_SIZE);
         int totalProcessed = 0;
         int highEnergyCount = 0;
@@ -91,8 +92,6 @@ public class EventConsumer implements Runnable {
                     // Events below 50 GeV are discarded here to reduce database writes.
                     if (event.getEnergyGev() > ENERGY_THRESHOLD) {
                         batchBuffer.add(event);
-                        highEnergyCount++;
-                        highEnergyCounter.incrementAndGet();
                     }
 
                     // Process batch when we hit 1000 events. This balances memory usage
@@ -100,7 +99,7 @@ public class EventConsumer implements Runnable {
                     if (batchBuffer.size() >= BATCH_SIZE) {
                         LOGGER.info(String.format("Consumer %d: Processing batch of %d high-energy events", 
                                 consumerId, batchBuffer.size()));
-                        processBatch(batchBuffer);
+                        highEnergyCount += processBatch(batchBuffer);
                         batchBuffer.clear();
                     }
 
@@ -114,7 +113,7 @@ public class EventConsumer implements Runnable {
             if (!batchBuffer.isEmpty()) {
                 LOGGER.info(String.format("Consumer %d: Flushing remaining %d events from batch", 
                         consumerId, batchBuffer.size()));
-                processBatch(batchBuffer);
+                highEnergyCount += processBatch(batchBuffer);
             }
 
             LOGGER.info(String.format("Consumer %d completed. Total processed: %d, High-energy: %d (%.1f%%)", 
@@ -123,6 +122,9 @@ public class EventConsumer implements Runnable {
 
         } catch (Exception e) {
             LOGGER.log(Level.SEVERE, String.format("Consumer %d encountered error", consumerId), e);
+            throw new IllegalStateException(String.format(
+                    "Consumer %d stopped because the insert of %d high-energy events failed",
+                    consumerId, batchBuffer.size()), e);
         }
     }
 
@@ -130,13 +132,17 @@ public class EventConsumer implements Runnable {
      * Processes a batch of high-energy events by inserting them into the database.
      *
      * @param batch the batch of events to process
+     * @return the number of events saved
      */
-    private void processBatch(List<ParticleEvent> batch) {
+    private int processBatch(List<ParticleEvent> batch) {
         LOGGER.info(String.format("Consumer %d: Inserting batch of %d events to database", 
                 consumerId, batch.size()));
         
         try {
             dbManager.insertBatch(batch);
+
+            // Counted only after the batch is stored, so the statistics match the database.
+            highEnergyCounter.addAndGet(batch.size());
             
             double totalEnergy = batch.stream()
                     .mapToDouble(ParticleEvent::getEnergyGev)
@@ -150,6 +156,8 @@ public class EventConsumer implements Runnable {
 
             LOGGER.info(String.format("Consumer %d: Batch stats - Avg: %.2f GeV, Max: %.2f GeV", 
                     consumerId, avgEnergy, maxEnergy));
+
+            return batch.size();
             
         } catch (Exception e) {
             LOGGER.log(Level.SEVERE, 

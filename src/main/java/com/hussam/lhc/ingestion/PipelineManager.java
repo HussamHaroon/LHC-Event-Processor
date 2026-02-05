@@ -6,7 +6,9 @@ import com.hussam.lhc.model.ParticleEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -28,6 +30,9 @@ public class PipelineManager {
     // Consumer count is doubled (CPU bound) - filters and processes events.
     private static final int DEFAULT_CONSUMER_THREADS = 4;
 
+    // Pipelines that are running right now, so that the monitoring API can report on them.
+    private static final Set<PipelineManager> RUNNING_PIPELINES = ConcurrentHashMap.newKeySet();
+
     private final int producerThreads;
     private final int consumerThreads;
     private final int queueCapacity;
@@ -39,8 +44,12 @@ public class PipelineManager {
     private AtomicLong eventCounter;
     private AtomicLong highEnergyCounter;
     private AtomicLong totalConsumed;
+    private AtomicInteger activeProducers;
+    private AtomicInteger activeConsumers;
+    private AtomicInteger failedTasks;
     private DatabaseManager dbManager;
     private boolean isRunning;
+    private long pipelineStartTime;
 
     /**
      * Constructs a PipelineManager with the specified configuration.
@@ -83,24 +92,32 @@ public class PipelineManager {
      * Starts the pipeline processing for the given CSV files.
      * <p>
      * This method creates producer threads for each file and consumer threads
-     * to process events. It blocks until all processing is complete.
+     * to process events. It blocks until all processing is complete. If a producer
+     * or consumer fails, the other threads are stopped as well.
      * </p>
      *
      * @param csvFiles the list of CSV files to process
      * @param parser the data parser to use for reading files
+     * @return true if every event read from the files was processed, false otherwise
      */
-    public void start(List<Path> csvFiles, DataParser parser) {
+    public boolean start(List<Path> csvFiles, DataParser parser) {
         if (isRunning) {
             LOGGER.warning("Pipeline is already running");
-            return;
+            return false;
         }
 
+        // Each producer reads one file, so more producer threads than files would sit idle.
+        int producerCount = Math.max(1, Math.min(producerThreads, csvFiles.size()));
+
         LOGGER.info(String.format("Starting pipeline with %d producer(s) and %d consumer(s), queue capacity: %d",
-                producerThreads, consumerThreads, queueCapacity));
+                producerCount, consumerThreads, queueCapacity));
 
         eventCounter = new AtomicLong(0);
         highEnergyCounter = new AtomicLong(0);
         totalConsumed = new AtomicLong(0);
+        activeProducers = new AtomicInteger(0);
+        activeConsumers = new AtomicInteger(0);
+        failedTasks = new AtomicInteger(0);
         poisonPill = new PoisonPill();
         // Use ArrayBlockingQueue for bounded capacity and thread-safe operations.
         eventQueue = new ArrayBlockingQueue<>(queueCapacity);
@@ -110,7 +127,7 @@ public class PipelineManager {
 
         // Create fixed-size thread pools to control resource usage.
         // Non-daemon threads ensure clean shutdown before JVM exit.
-        producerPool = Executors.newFixedThreadPool(producerThreads,
+        producerPool = Executors.newFixedThreadPool(producerCount,
                 r -> {
                     Thread t = new Thread(r, "Producer-" + threadCounter());
                     t.setDaemon(false);
@@ -125,16 +142,20 @@ public class PipelineManager {
                 });
 
         long startTime = System.currentTimeMillis();
+        pipelineStartTime = startTime;
+        RUNNING_PIPELINES.add(this);
 
         try {
             for (int i = 0; i < consumerThreads; i++) {
                 EventConsumer consumer = new EventConsumer(eventQueue, highEnergyCounter, totalConsumed, i, poisonPill, dbManager);
-                consumerPool.submit(consumer);
+                String taskName = "Consumer " + i;
+                consumerPool.submit(() -> runTracked(consumer, activeConsumers, taskName));
             }
 
             for (Path file : csvFiles) {
                 CsvProducer producer = new CsvProducer(file, parser, eventQueue, eventCounter);
-                producerPool.submit(producer);
+                String taskName = "Producer for " + file.getFileName();
+                producerPool.submit(() -> runTracked(producer, activeProducers, taskName));
             }
 
             isRunning = true;
@@ -144,18 +165,30 @@ public class PipelineManager {
             producerPool.shutdown();
             producerPool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
 
-            // Send one poison pill per consumer to signal that no more events are coming.
-            // This ensures each consumer exits cleanly even if queue is empty.
-            LOGGER.info("All producers completed, sending poison pills to consumers");
-            for (int i = 0; i < consumerThreads; i++) {
-                eventQueue.put(poisonPill);
+            if (failedTasks.get() == 0) {
+                // The termination flag lets a consumer exit when it finds the queue empty,
+                // and one poison pill per consumer wakes up the consumers that are waiting.
+                LOGGER.info("All producers completed, sending poison pills to consumers");
+                poisonPill.signalTermination();
+                for (int i = 0; i < consumerThreads; i++) {
+                    eventQueue.offer(poisonPill, 1, TimeUnit.SECONDS);
+                }
             }
-            poisonPill.signalTermination();
 
             consumerPool.shutdown();
             consumerPool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
 
             long elapsed = System.currentTimeMillis() - startTime;
+
+            // The run is complete when no thread failed and every event that was read
+            // from the files was also taken from the queue.
+            int failed = failedTasks.get();
+            if (failed > 0 || eventCounter.get() != totalConsumed.get()) {
+                LOGGER.severe(String.format("Pipeline failed in %d ms: %d thread(s) stopped with an error, " +
+                                "%d events read, %d processed, %d high-energy events confirmed saved",
+                        elapsed, failed, eventCounter.get(), totalConsumed.get(), highEnergyCounter.get()));
+                return false;
+            }
 
             LOGGER.info(String.format("Pipeline completed successfully in %d ms", elapsed));
             LOGGER.info(String.format("Statistics: Total events: %d, High-energy events: %d (%.2f%%), Processed: %d",
@@ -167,11 +200,15 @@ public class PipelineManager {
             DatabaseManager.DatabaseStatistics dbStats = dbManager.getStatistics();
             LOGGER.info("Database Statistics: " + dbStats.toString());
 
+            return true;
+
         } catch (InterruptedException e) {
             LOGGER.log(Level.SEVERE, "Pipeline interrupted during execution", e);
             Thread.currentThread().interrupt();
             shutdownNow();
+            return false;
         } finally {
+            RUNNING_PIPELINES.remove(this);
             if (dbManager != null) {
                 dbManager.shutdown();
             }
@@ -226,6 +263,40 @@ public class PipelineManager {
     }
 
     /**
+     * Runs a producer or consumer task, counts it in the live statistics, and stops the
+     * other threads if it fails, so that none of them is left waiting on a queue that
+     * nobody reads or fills anymore.
+     *
+     * @param task the producer or consumer to run
+     * @param activeCount the counter of active threads to update
+     * @param taskName the name used in the log
+     */
+    private void runTracked(Runnable task, AtomicInteger activeCount, String taskName) {
+        activeCount.incrementAndGet();
+        try {
+            task.run();
+        } catch (RuntimeException | Error e) {
+            failedTasks.incrementAndGet();
+            LOGGER.severe(taskName + " stopped with an error, stopping the pipeline");
+            stopThreads();
+        } finally {
+            activeCount.decrementAndGet();
+        }
+    }
+
+    /**
+     * Interrupts all producer and consumer threads.
+     */
+    private void stopThreads() {
+        if (producerPool != null) {
+            producerPool.shutdownNow();
+        }
+        if (consumerPool != null) {
+            consumerPool.shutdownNow();
+        }
+    }
+
+    /**
      * Returns the current number of events in the queue.
      *
      * @return the current queue size, or 0 if the pipeline is not started
@@ -253,12 +324,45 @@ public class PipelineManager {
     }
 
     /**
-     * Returns the total number of high-energy events processed.
+     * Returns the total number of high-energy events saved to the database.
      *
      * @return the high-energy event count
      */
     public long getHighEnergyCount() {
         return highEnergyCounter.get();
+    }
+
+    /**
+     * Summarises the pipelines that are running right now in this JVM.
+     *
+     * @return the combined live statistics, with zeros when no pipeline is running
+     */
+    public static LiveStatistics getLiveStatistics() {
+        int activeProducers = 0;
+        int activeConsumers = 0;
+        int queuedEvents = 0;
+        long processedEvents = 0;
+        long earliestStart = Long.MAX_VALUE;
+
+        for (PipelineManager pipeline : RUNNING_PIPELINES) {
+            activeProducers += pipeline.activeProducers.get();
+            activeConsumers += pipeline.activeConsumers.get();
+            queuedEvents += pipeline.eventQueue.size();
+            processedEvents += pipeline.totalConsumed.get();
+            earliestStart = Math.min(earliestStart, pipeline.pipelineStartTime);
+        }
+
+        int runningPipelines = RUNNING_PIPELINES.size();
+        double eventsPerSecond = 0.0;
+        if (runningPipelines > 0) {
+            long elapsed = System.currentTimeMillis() - earliestStart;
+            if (elapsed > 0) {
+                eventsPerSecond = (processedEvents * 1000.0) / elapsed;
+            }
+        }
+
+        return new LiveStatistics(runningPipelines, activeProducers, activeConsumers, queuedEvents,
+                processedEvents, eventsPerSecond);
     }
 
     /**
@@ -273,6 +377,36 @@ public class PipelineManager {
     private static int threadCounter = 0;
     private synchronized static int threadCounter() {
         return threadCounter++;
+    }
+
+    /**
+     * Live statistics of the pipelines that are running at the moment of the call.
+     */
+    public static class LiveStatistics {
+        public final int runningPipelines;
+        public final int activeProducers;
+        public final int activeConsumers;
+        public final int queuedEvents;
+        public final long processedEvents;
+        public final double eventsPerSecond;
+
+        public LiveStatistics(int runningPipelines, int activeProducers, int activeConsumers,
+                              int queuedEvents, long processedEvents, double eventsPerSecond) {
+            this.runningPipelines = runningPipelines;
+            this.activeProducers = activeProducers;
+            this.activeConsumers = activeConsumers;
+            this.queuedEvents = queuedEvents;
+            this.processedEvents = processedEvents;
+            this.eventsPerSecond = eventsPerSecond;
+        }
+
+        @Override
+        public String toString() {
+            return String.format("LiveStatistics{runningPipelines=%d, activeProducers=%d, activeConsumers=%d, " +
+                    "queuedEvents=%d, processedEvents=%d, eventsPerSecond=%.2f}",
+                    runningPipelines, activeProducers, activeConsumers, queuedEvents,
+                    processedEvents, eventsPerSecond);
+        }
     }
 
     /**
@@ -294,6 +428,8 @@ public class PipelineManager {
         }
 
         PipelineManager manager = new PipelineManager(2, 2, 5000);
-        manager.start(testFiles, new CsvParser());
+        if (!manager.start(testFiles, new CsvParser())) {
+            System.exit(1);
+        }
     }
 }

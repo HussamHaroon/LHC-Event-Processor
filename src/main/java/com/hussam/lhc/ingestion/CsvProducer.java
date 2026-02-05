@@ -4,6 +4,7 @@ import com.hussam.lhc.model.ParticleEvent;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.BlockingQueue;
@@ -103,6 +104,7 @@ public class CsvProducer implements Runnable {
 
         } catch (IOException e) {
             LOGGER.log(Level.SEVERE, String.format("Failed to read file: %s", csvFile), e);
+            throw new UncheckedIOException(e);
         }
     }
 }

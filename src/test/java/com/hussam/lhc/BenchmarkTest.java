@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
+import java.util.logging.Level;
 import java.util.logging.FileHandler;
 import java.util.logging.SimpleFormatter;
 
@@ -30,12 +31,16 @@ public class BenchmarkTest {
 
     private static final Logger LOGGER = Logger.getLogger(BenchmarkTest.class.getName());
     private static final Logger BENCHMARK_LOGGER = Logger.getLogger("BENCHMARK_LOGGER");
+    private static FileHandler benchmarkFileHandler;
 
     static {
         try {
-            FileHandler fileHandler = new FileHandler("benchmark_results.txt", true);
-            fileHandler.setFormatter(new SimpleFormatter());
-            BENCHMARK_LOGGER.addHandler(fileHandler);
+            benchmarkFileHandler = new FileHandler("benchmark_results.txt", true);
+            benchmarkFileHandler.setFormatter(new SimpleFormatter());
+            BENCHMARK_LOGGER.addHandler(benchmarkFileHandler);
+            // The level is set on this logger itself, so the results file is always written,
+            // whatever the root logger level is in the JVM that runs the tests.
+            BENCHMARK_LOGGER.setLevel(Level.INFO);
             BENCHMARK_LOGGER.setUseParentHandlers(false);
         } catch (Exception e) {
             System.err.println("Failed to initialize benchmark logger: " + e.getMessage());
@@ -69,7 +74,7 @@ public class BenchmarkTest {
         BENCHMARK_LOGGER.info("  Throughput    : Events processed per second");
         BENCHMARK_LOGGER.info("  Memory        : Heap memory used during benchmark");
         BENCHMARK_LOGGER.info("  Queue         : Maximum queue size reached (utilization %)");
-        BENCHMARK_LOGGER.info("  DB Qry        : Average database query time in ms");
+        BENCHMARK_LOGGER.info("  DB Qry        : Average query time in ms against the in-memory test database");
         BENCHMARK_LOGGER.info("");
     }
 
@@ -81,6 +86,11 @@ public class BenchmarkTest {
         LOGGER.info("========================================");
         LOGGER.info("");
         LOGGER.info("Results saved to: benchmark_results.txt");
+
+        if (benchmarkFileHandler != null) {
+            BENCHMARK_LOGGER.removeHandler(benchmarkFileHandler);
+            benchmarkFileHandler.close();
+        }
     }
 
     @Test
@@ -157,9 +167,9 @@ public class BenchmarkTest {
 
     @Test
     @Order(4)
-    @DisplayName("Database Stress Test: Insert 100,000 high-energy events")
-    public void testDatabaseStress() throws Exception {
-        String testName = "Database Stress Test";
+    @DisplayName("In-Memory Storage: Insert 100,000 high-energy events")
+    public void testInMemoryStorageStress() throws Exception {
+        String testName = "In-Memory Storage Test";
         BENCHMARK_LOGGER.info("");
         BENCHMARK_LOGGER.info("Running: " + testName);
         BENCHMARK_LOGGER.info("----------------------------------------");
@@ -201,8 +211,7 @@ public class BenchmarkTest {
             int maxQueueSize = maxQueueSizeObserved.get();
             double queueUtilization = (maxQueueSize * 100.0) / 20000;
 
-            DatabaseManager dbManager = DatabaseManager.getInstance();
-            long avgDbQueryTimeMs = measureAverageQueryTime(dbManager);
+            long avgDbQueryTimeMs = measureAverageQueryTime(testDbManager);
 
             BenchmarkResult result = new BenchmarkResult(
                     testName,
@@ -388,8 +397,7 @@ public class BenchmarkTest {
             int maxQueueSize = maxQueueSizeObserved.get();
             double queueUtilization = (maxQueueSize * 100.0) / queueCapacity;
 
-            DatabaseManager dbManager = DatabaseManager.getInstance();
-            long avgDbQueryTimeMs = measureAverageQueryTime(dbManager);
+            long avgDbQueryTimeMs = measureAverageQueryTime(testDbManager);
 
             BenchmarkResult result = new BenchmarkResult(
                     testName,
@@ -516,10 +524,11 @@ public class BenchmarkTest {
                     .orElse(0.0);
             BENCHMARK_LOGGER.info("  Avg Queue Utilization: " + String.format("%.1f%%", avgQueueUtil));
 
-            long avgDbQueryTime = results.stream()
-                    .mapToLong(r -> r.avgDbQueryTimeMs)
-                    .filter(t -> t > 0)
-                    .sum() / results.stream().mapToLong(r -> r.avgDbQueryTimeMs).filter(t -> t > 0).count();
+            // Only query times of at least one millisecond go into the average.
+            long measuredQueries = results.stream().mapToLong(r -> r.avgDbQueryTimeMs).filter(t -> t > 0).count();
+            long avgDbQueryTime = measuredQueries > 0
+                    ? results.stream().mapToLong(r -> r.avgDbQueryTimeMs).filter(t -> t > 0).sum() / measuredQueries
+                    : 0;
             BENCHMARK_LOGGER.info("  Avg DB Query Time: " + avgDbQueryTime + " ms");
             BENCHMARK_LOGGER.info("");
         }

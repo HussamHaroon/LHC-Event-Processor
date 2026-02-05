@@ -136,9 +136,9 @@ public class EventController {
 
             Map<String, Object> response = new HashMap<>();
             response.put("totalEvents", stats.totalEvents);
-            response.put("avgEnergy", String.format("%.2f", stats.avgEnergy));
-            response.put("maxEnergy", String.format("%.2f", stats.maxEnergy));
-            response.put("minEnergy", String.format("%.2f", stats.minEnergy));
+            response.put("avgEnergy", roundToTwoDecimals(stats.avgEnergy));
+            response.put("maxEnergy", roundToTwoDecimals(stats.maxEnergy));
+            response.put("minEnergy", roundToTwoDecimals(stats.minEnergy));
             response.put("highEnergyCount", stats.highEnergyCount);
 
             LOGGER.info(String.format("Statistics: totalEvents=%d, avgEnergy=%.2f, maxEnergy=%.2f, minEnergy=%.2f, highEnergyCount=%d",
@@ -149,5 +149,15 @@ public class EventController {
             LOGGER.severe(String.format("Failed to retrieve statistics: %s", e.getMessage()));
             return ResponseEntity.internalServerError().build();
         }
+    }
+
+    /**
+     * Rounds an energy value to two decimals while keeping it a number for the JSON response.
+     *
+     * @param value the energy value in GeV
+     * @return the value rounded to two decimal places
+     */
+    private double roundToTwoDecimals(double value) {
+        return Math.round(value * 100.0) / 100.0;
     }
 }

@@ -1,6 +1,7 @@
 package com.hussam.lhc.api;
 
 import com.hussam.lhc.database.DatabaseManager;
+import com.hussam.lhc.ingestion.PipelineManager;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -36,47 +37,42 @@ public class SystemMonitor {
 
     /**
      * Retrieves the current system status.
+     * <p>
+     * The queue depth, active threads and throughput come from the pipelines that are
+     * running in this application. When no pipeline is running, the processed count is
+     * the number of events in the database and the throughput is zero.
+     * </p>
      *
      * @return a SystemStatus object containing current system metrics
      */
     public SystemStatus getSystemStatus() {
         DatabaseManager.DatabaseStatistics stats = databaseManager.getStatistics();
+        PipelineManager.LiveStatistics live = PipelineManager.getLiveStatistics();
 
-        String status = determineStatus(stats);
+        boolean databaseAvailable = databaseManager.isDatabaseAvailable();
+        String databaseStatus = databaseAvailable ? "UP" : "DOWN";
+        String status = live.runningPipelines > 0 ? "PROCESSING" : "IDLE";
         long uptimeMillis = Duration.between(APPLICATION_START_TIME, Instant.now()).toMillis();
         String uptime = formatUptime(uptimeMillis);
 
-        // Calculate throughput in events/second. Multiply by 1000 because elapsed
-        // time is in milliseconds and we want per-second rate (standard metric).
-        double eventsPerSecond = calculateEventsPerSecond(stats.totalEvents, uptimeMillis);
-        int queueSize = 0;  // Pipeline not integrated with Spring, assume 0
+        long processedCount = live.runningPipelines > 0 ? live.processedEvents : stats.totalEvents;
+        double eventsPerSecond = live.eventsPerSecond;
 
-        LOGGER.info(String.format("System status: %s, totalEvents=%d, uptime=%s, eventsPerSec=%.2f", 
-                status, stats.totalEvents, uptime, eventsPerSecond));
+        LOGGER.info(String.format("System status: %s, database: %s, producers: %d, consumers: %d, " +
+                "queue: %d, processed: %d, eventsPerSec: %.2f, uptime: %s",
+                status, databaseStatus, live.activeProducers, live.activeConsumers, live.queuedEvents,
+                processedCount, eventsPerSecond, uptime));
 
         return SystemStatus.builder()
                 .status(status)
-                .queueSize(queueSize)
-                .processedCount(stats.totalEvents)
+                .queueSize(live.queuedEvents)
+                .databaseStatus(databaseStatus)
+                .activeProducers(live.activeProducers)
+                .activeConsumers(live.activeConsumers)
+                .processedCount(processedCount)
                 .eventsPerSecond(eventsPerSecond)
                 .uptime(uptime)
                 .build();
-    }
-
-    /**
-     * Determines the system status based on database statistics.
-     */
-    private String determineStatus(DatabaseManager.DatabaseStatistics stats) {
-        if (stats.totalEvents == 0) {
-            return "IDLE";
-        }
-
-        // If all events are high-energy, we're done processing everything.
-        if (stats.totalEvents > 0 && stats.highEnergyCount == stats.totalEvents) {
-            return "COMPLETE";
-        }
-
-        return "PROCESSING";
     }
 
     /**
@@ -104,21 +100,6 @@ public class SystemMonitor {
         } else {
             return String.format("%ds", seconds);
         }
-    }
-
-    /**
-     * Calculates the events per second throughput.
-     *
-     * @param totalEvents the total number of events processed
-     * @param uptimeMillis the application uptime in milliseconds
-     * @return the events per second rate
-     */
-    private double calculateEventsPerSecond(long totalEvents, long uptimeMillis) {
-        if (uptimeMillis <= 0 || totalEvents <= 0) {
-            return 0.0;
-        }
-        
-        return (totalEvents * 1000.0) / uptimeMillis;
     }
 
     /**

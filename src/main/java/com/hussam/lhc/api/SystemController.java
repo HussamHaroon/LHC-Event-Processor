@@ -49,7 +49,8 @@ public class SystemController {
     @Operation(
             summary = "Get system status",
             description = "Retrieve current system status including processing state, " +
-                    "number of events processed, events per second, and system uptime."
+                    "database availability, active pipeline threads, number of events processed, " +
+                    "events per second, and system uptime."
     )
     @ApiResponses(value = {
             @ApiResponse(
@@ -67,8 +68,9 @@ public class SystemController {
 
         try {
             SystemStatus status = systemMonitor.getSystemStatus();
-            LOGGER.info(String.format("System status: status=%s, processed=%d, eventsPerSec=%.2f, uptime=%s",
-                    status.getStatus(), status.getProcessedCount(), 
+            LOGGER.info(String.format("System status: status=%s, database=%s, producers=%d, consumers=%d, queue=%d, processed=%d, eventsPerSec=%.2f, uptime=%s",
+                    status.getStatus(), status.getDatabaseStatus(), status.getActiveProducers(),
+                    status.getActiveConsumers(), status.getQueueSize(), status.getProcessedCount(),
                     status.getEventsPerSecond(), status.getUptime()));
             return ResponseEntity.ok(status);
         } catch (Exception e) {

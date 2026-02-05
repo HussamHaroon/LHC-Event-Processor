@@ -56,16 +56,23 @@ public class DatabaseManager {
     }
 
     /**
-     * Returns a new instance of DatabaseManager.
+     * Returns a new instance of DatabaseManager with an initialized connection pool.
      * <p>
-     * <strong>Note:</strong> This method returns a new instance each time rather than
-     * a singleton. For true singleton behavior, this should be modified.
+     * The connection settings are read from the JDBC_URL, JDBC_USER and JDBC_PASSWORD
+     * environment variables, so the pipeline can also run outside Spring.
      * </p>
+     * <strong>Note:</strong> This method returns a new instance each time rather than
+     * a singleton. The caller is responsible for calling {@link #shutdown()}.
      *
      * @return a new DatabaseManager instance
      */
     public static synchronized DatabaseManager getInstance() {
-        return new DatabaseManager();
+        DatabaseManager instance = new DatabaseManager();
+        instance.jdbcUrl = System.getenv().getOrDefault("JDBC_URL", "jdbc:postgresql://localhost:5432/lhc_events");
+        instance.jdbcUser = System.getenv().getOrDefault("JDBC_USER", "postgres");
+        instance.jdbcPassword = System.getenv().getOrDefault("JDBC_PASSWORD", "password");
+        instance.init();
+        return instance;
     }
 
     /**
@@ -89,10 +96,11 @@ public class DatabaseManager {
         // Disable auto-commit so all 1000 inserts happen in one transaction.
         // This is 100x faster than committing after each individual insert.
         config.setAutoCommit(false);
-        // Cache prepared statements to avoid re-parsing SQL on every execution.
-        config.addDataSourceProperty("cachePrepStmts", "true");
-        config.addDataSourceProperty("prepStmtCacheSize", "250");
-        config.addDataSourceProperty("prepStmtCacheSqlLimit", "2048");
+        // Switch to server-side prepared statements after five executions and keep them
+        // cached, so the SQL of a batch is not parsed again for every batch.
+        config.addDataSourceProperty("prepareThreshold", "5");
+        config.addDataSourceProperty("preparedStatementCacheQueries", "256");
+        config.addDataSourceProperty("preparedStatementCacheSizeMiB", "5");
 
         dataSource = new HikariDataSource(config);
         LOGGER.info("Database connection pool initialized successfully with pool name: " + config.getPoolName());
@@ -266,6 +274,25 @@ public class DatabaseManager {
         }
 
         return 0;
+    }
+
+    /**
+     * Checks whether the database accepts a connection and answers a simple query.
+     *
+     * @return true if the query succeeded, false otherwise
+     */
+    public boolean isDatabaseAvailable() {
+        String pingSQL = "SELECT 1";
+
+        try (Connection connection = dataSource.getConnection();
+             Statement stmt = connection.createStatement();
+             ResultSet rs = stmt.executeQuery(pingSQL)) {
+            return rs.next();
+
+        } catch (SQLException e) {
+            LOGGER.warning("Database is not available: " + e.getMessage());
+            return false;
+        }
     }
 
     /**

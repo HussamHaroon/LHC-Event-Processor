@@ -575,9 +575,9 @@ curl http://localhost:8080/api/events/statistics
 ```json
 {
   "totalEvents": 100000,
-  "avgEnergy": "62.34",
-  "maxEnergy": "124.97",
-  "minEnergy": "0.15",
+  "avgEnergy": 62.34,
+  "maxEnergy": 124.97,
+  "minEnergy": 0.15,
   "highEnergyCount": 40000
 }
 ```
@@ -592,13 +592,18 @@ curl http://localhost:8080/api/system/status
 **Response:**
 ```json
 {
-  "status": "COMPLETE",
+  "status": "IDLE",
   "queueSize": 0,
+  "databaseStatus": "UP",
+  "activeProducers": 0,
+  "activeConsumers": 0,
   "processedCount": 100000,
-  "eventsPerSecond": 5040.0,
+  "eventsPerSecond": 0.0,
   "uptime": "0d 0h 5m 30s"
 }
 ```
+
+`status` is `"PROCESSING"` while a pipeline is running in the application and `"IDLE"` otherwise. While a pipeline is running, `queueSize`, `activeProducers`, `activeConsumers`, `processedCount` and `eventsPerSecond` describe that pipeline. When no pipeline is running, `processedCount` is the number of events in the database and `eventsPerSecond` is `0.0`.
 
 ### Interactive Documentation
 

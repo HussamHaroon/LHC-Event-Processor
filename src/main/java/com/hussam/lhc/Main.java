@@ -13,8 +13,6 @@ import java.util.Random;
 import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.logging.ConsoleHandler;
-import java.util.logging.SimpleFormatter;
 
 /**
  * Command-line interface for the LHC Event Processor.
@@ -33,13 +31,6 @@ public class Main {
     }
 
     private static final Logger LOGGER = Logger.getLogger(Main.class.getName());
-
-    static {
-        ConsoleHandler handler = new ConsoleHandler();
-        handler.setFormatter(new SimpleFormatter());
-        LOGGER.addHandler(handler);
-        LOGGER.setLevel(Level.INFO);
-    }
 
     /**
      * Main entry point for the LHC Event Processor application.
@@ -64,15 +55,18 @@ public class Main {
             if (!Files.exists(csvPath)) {
                 LOGGER.severe("Test file not found: " + testFile);
                 LOGGER.info("Run with --generate to create test data");
-                return;
+                System.exit(1);
             }
 
             LOGGER.info("Starting pipeline with test file: " + testFile);
             PipelineManager manager = new PipelineManager(2, 2, 5000);
-            manager.start(java.util.List.of(csvPath), new CsvParser());
+            if (!manager.start(java.util.List.of(csvPath), new CsvParser())) {
+                System.exit(1);
+            }
 
         } catch (Exception e) {
             LOGGER.log(Level.SEVERE, "Error: " + e.getMessage(), e);
+            System.exit(1);
         }
     }
 
@@ -80,7 +74,7 @@ public class Main {
      * Generates test CSV file with realistic particle collision data.
      * <p>
      * Creates random events with varying energy levels to test the filtering
-     * pipeline. Energy distribution ensures ~40% events exceed 50 GeV threshold.
+     * pipeline. Energy distribution ensures ~60% events exceed 50 GeV threshold.
      * </p>
      */
     private static void generateTestFile(String filename, int rows) throws IOException {
@@ -97,7 +91,7 @@ public class Main {
                 UUID eventId = UUID.randomUUID();
                 // Random timestamp in the last 24 hours
                 Instant timestamp = Instant.now().minusSeconds(random.nextInt(86400));
-                // Energy range: 0.1-125.1 GeV (distribution ensures ~40% > 50 GeV)
+                // Energy range: 0.1-125.1 GeV (distribution ensures ~60% > 50 GeV)
                 double energy = 0.1 + random.nextDouble() * 125.0;
                 String particleType = particleTypes[random.nextInt(particleTypes.length)];
                 boolean detected = random.nextBoolean();

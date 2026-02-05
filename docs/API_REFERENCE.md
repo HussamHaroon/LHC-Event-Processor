@@ -93,12 +93,12 @@ Get database statistics.
 | Field | Type | Format | Description |
 |-------|------|---------|-------------|
 | `totalEvents` | Number | Integer | Total number of events in database |
-| `avgEnergy` | String | X.XX | Average energy in GeV (2 decimal places) |
-| `maxEnergy` | String | X.XX | Maximum energy in GeV (2 decimal places) |
-| `minEnergy` | String | X.XX | Minimum energy in GeV (2 decimal places) |
+| `avgEnergy` | Number | X.XX | Average energy in GeV (2 decimal places) |
+| `maxEnergy` | Number | X.XX | Maximum energy in GeV (2 decimal places) |
+| `minEnergy` | Number | X.XX | Minimum energy in GeV (2 decimal places) |
 | `highEnergyCount` | Number | Integer | Count of events with energy >= 50.0 GeV |
 
-**Note:** Energy fields are returned as strings to preserve 2-decimal formatting. Count fields are integers.
+**Note:** Energy fields are numbers rounded to 2 decimal places. Count fields are integers.
 
 ---
 
@@ -112,16 +112,18 @@ Get system health and performance metrics.
 
 | Field | Type | Values | Description |
 |-------|------|---------|-------------|
-| `status` | String | "IDLE", "PROCESSING", "COMPLETE" | Current system state |
-| `queueSize` | Number | Integer | Current queue size (0 if not processing) |
-| `processedCount` | Number | Long | Total events processed |
-| `eventsPerSecond` | Number | Float | Throughput (events/second) |
+| `status` | String | "IDLE", "PROCESSING" | Whether a pipeline is running in the application |
+| `queueSize` | Number | Integer | Events waiting in the queue of the running pipeline (0 if not processing) |
+| `databaseStatus` | String | "UP", "DOWN" | Whether the database answers a simple query |
+| `activeProducers` | Number | Integer | Producer threads that are currently reading files |
+| `activeConsumers` | Number | Integer | Consumer threads that are currently processing events |
+| `processedCount` | Number | Long | Events processed by the running pipeline, or events in database when idle |
+| `eventsPerSecond` | Number | Float | Throughput of the running pipeline (events/second), 0.0 when idle |
 | `uptime` | String | Xd Xh Xm Xs | Application uptime |
 
 **Status Values:**
-- `"IDLE"` - No events in database
-- `"PROCESSING"` - Events exist, actively processing
-- `"COMPLETE"` - All events are high-energy (pipeline complete)
+- `"IDLE"` - No pipeline is running
+- `"PROCESSING"` - A pipeline is reading and processing events
 
 ---
 
