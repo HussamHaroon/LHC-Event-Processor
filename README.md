@@ -36,11 +36,11 @@
 
 ## Project Overview
 
-The LHC Event Processor is a high-throughput, multi-threaded system designed to ingest and process massive volumes of particle collision data from Large Hadron Collider (LHC) detectors. The system simulates the real-world challenge of processing CSV files containing millions of particle events, filtering for high-energy collisions (potential Higgs Boson candidates), and storing them in a PostgreSQL database for scientific analysis.
+The LHC Event Processor is a high-throughput, multi-threaded system that simulates particle-event data and processes CSV files containing millions of these events. It filters the events with an energy above 50 GeV and stores them in a PostgreSQL database.
 
 This project demonstrates professional-grade software engineering concepts including concurrent programming using Java's `java.util.concurrent` framework, producer-consumer patterns, streaming I/O for memory efficiency, batch database operations, and REST API development with Spring Boot. The architecture is specifically designed to handle the scale and complexity of particle physics data processing, where millions of events must be processed in real-time with strict memory and performance constraints.
 
-The system processes a file of 500,000 events in 10.6 to 16.7 seconds on the test machine (see [Performance Benchmarks](#performance-benchmarks)) while keeping its memory footprint low through bounded queues and streaming data processing. This throughput makes it suitable for integration with real CERN detector systems, where data ingestion speed and reliability are critical for physics research.
+The system processes a file of 500,000 events in 10.6 to 16.7 seconds on the test machine (see [Performance Benchmarks](#performance-benchmarks)) while keeping its memory footprint low through bounded queues and streaming data processing.
 
 ---
 
@@ -94,7 +94,7 @@ graph TD
 
 - ⚡ **Multi-threaded Producer-Consumer Pattern** - Decouples file I/O from data processing using thread-safe queues
 - 📊 **Batch Database Operations** - Events are written in batches of 1,000 within one transaction
-- 🔍 **High-Energy Event Filtering** - Real-time filtering for potential Higgs Boson candidates (> 50 GeV)
+- 🔍 **High-Energy Event Filtering** - Real-time filtering for events above 50 GeV
 - 🌐 **REST API** - Query high-energy events, statistics, and system status via HTTP
 - 📈 **Real-time Performance Monitoring** - Track throughput, memory usage, and queue utilization
 - 🔄 **Backpressure Management** - Bounded queue prevents OutOfMemoryError

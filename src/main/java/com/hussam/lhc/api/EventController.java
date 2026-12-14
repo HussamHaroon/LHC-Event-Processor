@@ -58,8 +58,8 @@ public class EventController {
     @GetMapping("/high-energy")
     @Operation(
             summary = "Get high-energy particle events",
-            description = "Retrieve particle collision events with energy above a specified threshold. " +
-                    "Useful for identifying potential Higgs Boson candidates and other high-energy phenomena."
+            description = "Retrieve particle collision events with energy above a specified threshold, " +
+                    "ordered from the highest energy down."
     )
     @ApiResponses(value = {
             @ApiResponse(
