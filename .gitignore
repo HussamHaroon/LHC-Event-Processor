@@ -29,3 +29,5 @@ temp/
 gradle-app.setting
 !.gradle
 buildSrc/build/
+benchmark_results.txt
+benchmark_results.txt.lck

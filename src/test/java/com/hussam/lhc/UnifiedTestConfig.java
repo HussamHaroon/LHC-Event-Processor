@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Profile;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 @TestConfiguration
@@ -22,7 +23,9 @@ public class UnifiedTestConfig {
     }
 
     public static class InMemoryTestDatabase extends DatabaseManager {
-        private final List<ParticleEvent> inMemoryDb = new ArrayList<>();
+        // Several consumer threads call insertBatch at the same time, so the list is wrapped
+        // in a synchronized view; iteration is guarded by synchronizing on the list itself.
+        private final List<ParticleEvent> inMemoryDb = Collections.synchronizedList(new ArrayList<>());
 
         public InMemoryTestDatabase() {
             for (int i = 0; i < 20; i++) {
@@ -45,11 +48,13 @@ public class UnifiedTestConfig {
         @Override
         public List<ParticleEvent> queryHighEnergyEvents(int limit, double minEnergy) {
             List<ParticleEvent> filtered = new ArrayList<>();
-            for (ParticleEvent event : inMemoryDb) {
-                if (event.getEnergyGev() >= minEnergy) {
-                    filtered.add(event);
-                    if (filtered.size() >= limit) {
-                        break;
+            synchronized (inMemoryDb) {
+                for (ParticleEvent event : inMemoryDb) {
+                    if (event.getEnergyGev() >= minEnergy) {
+                        filtered.add(event);
+                        if (filtered.size() >= limit) {
+                            break;
+                        }
                     }
                 }
             }
@@ -58,42 +63,46 @@ public class UnifiedTestConfig {
 
         @Override
         public long countHighEnergyEvents(double minEnergy) {
-            long count = 0;
-            for (ParticleEvent event : inMemoryDb) {
-                if (event.getEnergyGev() >= minEnergy) {
-                    count++;
+            synchronized (inMemoryDb) {
+                long count = 0;
+                for (ParticleEvent event : inMemoryDb) {
+                    if (event.getEnergyGev() >= minEnergy) {
+                        count++;
+                    }
                 }
+                return count;
             }
-            return count;
         }
 
         @Override
         public DatabaseStatistics getStatistics() {
-            if (inMemoryDb.isEmpty()) {
-                return new DatabaseStatistics(0, 0.0, 0.0, 0.0, 0);
-            }
-
-            double totalEnergy = 0;
-            double maxEnergy = Double.MIN_VALUE;
-            double minEnergy = Double.MAX_VALUE;
-            long highEnergyCount = 0;
-
-            for (ParticleEvent event : inMemoryDb) {
-                totalEnergy += event.getEnergyGev();
-                maxEnergy = Math.max(maxEnergy, event.getEnergyGev());
-                minEnergy = Math.min(minEnergy, event.getEnergyGev());
-                if (event.getEnergyGev() >= 50.0) {
-                    highEnergyCount++;
+            synchronized (inMemoryDb) {
+                if (inMemoryDb.isEmpty()) {
+                    return new DatabaseStatistics(0, 0.0, 0.0, 0.0, 0);
                 }
-            }
 
-            return new DatabaseStatistics(
-                inMemoryDb.size(),
-                totalEnergy / inMemoryDb.size(),
-                maxEnergy,
-                minEnergy,
-                highEnergyCount
-            );
+                double totalEnergy = 0;
+                double maxEnergy = Double.MIN_VALUE;
+                double minEnergy = Double.MAX_VALUE;
+                long highEnergyCount = 0;
+
+                for (ParticleEvent event : inMemoryDb) {
+                    totalEnergy += event.getEnergyGev();
+                    maxEnergy = Math.max(maxEnergy, event.getEnergyGev());
+                    minEnergy = Math.min(minEnergy, event.getEnergyGev());
+                    if (event.getEnergyGev() >= 50.0) {
+                        highEnergyCount++;
+                    }
+                }
+
+                return new DatabaseStatistics(
+                    inMemoryDb.size(),
+                    totalEnergy / inMemoryDb.size(),
+                    maxEnergy,
+                    minEnergy,
+                    highEnergyCount
+                );
+            }
         }
 
         @Override

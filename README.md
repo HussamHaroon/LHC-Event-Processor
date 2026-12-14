@@ -1,11 +1,10 @@
 # LHC Event Processor
 
-![CI Pipeline](https://github.com/IamAntiHero/LHC-Event-Processor/workflows/CI%20CD%20Pipeline/badge.svg)
-![CodeQL](https://github.com/IamAntiHero/LHC-Event-Processor/workflows/CodeQL%20Security%20Scan/badge.svg)
-![Coverage](https://img.shields.io/badge/Coverage-80%25-brightgreen)
+![CI/CD Pipeline](https://github.com/HussamHaroon/LHC-Event-Processor/actions/workflows/ci-cd.yml/badge.svg)
+![CodeQL](https://github.com/HussamHaroon/LHC-Event-Processor/actions/workflows/codeql.yml/badge.svg)
 ![Java](https://img.shields.io/badge/Java-17-orange)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-blue)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.1-green)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-green)
 ![Maven](https://img.shields.io/badge/Maven-3.8-red)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
@@ -41,7 +40,7 @@ The LHC Event Processor is a high-throughput, multi-threaded system designed to 
 
 This project demonstrates professional-grade software engineering concepts including concurrent programming using Java's `java.util.concurrent` framework, producer-consumer patterns, streaming I/O for memory efficiency, batch database operations, and REST API development with Spring Boot. The architecture is specifically designed to handle the scale and complexity of particle physics data processing, where millions of events must be processed in real-time with strict memory and performance constraints.
 
-The system achieves over **5,000 events/second** processing throughput while maintaining low memory footprint through bounded queues and streaming data processing. This performance level makes it suitable for integration with real CERN detector systems, where data ingestion speed and reliability are critical for physics research.
+The system processes a file of 500,000 events in 10.6 to 16.7 seconds on the test machine (see [Performance Benchmarks](#performance-benchmarks)) while keeping its memory footprint low through bounded queues and streaming data processing. This throughput makes it suitable for integration with real CERN detector systems, where data ingestion speed and reliability are critical for physics research.
 
 ---
 
@@ -55,7 +54,7 @@ graph TD
 
     subgraph "Producer Layer"
         B -->|Parse CSV| C[DataParser]
-        C -->|ParticleEvent| D[BlockingQueue<br/>20,000 capacity]
+        C -->|ParticleEvent| D[BlockingQueue<br/>10,000 capacity]
     end
 
     subgraph "Consumer Layer"
@@ -94,7 +93,7 @@ graph TD
 ## Key Features
 
 - ⚡ **Multi-threaded Producer-Consumer Pattern** - Decouples file I/O from data processing using thread-safe queues
-- 📊 **Batch Database Operations** - 100x faster than single inserts with 1,000-event batches
+- 📊 **Batch Database Operations** - Events are written in batches of 1,000 within one transaction
 - 🔍 **High-Energy Event Filtering** - Real-time filtering for potential Higgs Boson candidates (> 50 GeV)
 - 🌐 **REST API** - Query high-energy events, statistics, and system status via HTTP
 - 📈 **Real-time Performance Monitoring** - Track throughput, memory usage, and queue utilization
@@ -111,13 +110,13 @@ graph TD
 |-----------|-----------|---------|---------|
 | **Language** | Java | 17 | Core development platform with modern features |
 | **Build Tool** | Maven | 3.8+ | Dependency management and build automation |
-| **Framework** | Spring Boot | 3.1.0 | REST API and application framework |
+| **Framework** | Spring Boot | 4.2.0 | REST API and application framework |
 | **Database** | PostgreSQL | 15 | High-performance relational database |
-| **JDBC Driver** | PostgreSQL JDBC | 42.6.0 | Database connectivity |
-| **Connection Pool** | HikariCP | 5.1.0 | High-performance connection pooling |
-| **Testing** | JUnit Jupiter | 5.9.3 | Unit and integration testing |
+| **JDBC Driver** | PostgreSQL JDBC | 42.7.14 | Database connectivity |
+| **Connection Pool** | HikariCP | 7.1.0 | High-performance connection pooling |
+| **Testing** | JUnit Jupiter | 6.1.3 | Unit and integration testing |
 | **Container** | Docker | Latest | Containerization and deployment |
-| **API Docs** | SpringDoc OpenAPI | 2.1.0 | Interactive API documentation |
+| **API Docs** | SpringDoc OpenAPI | 3.3.0 | Interactive API documentation |
 
 ---
 
@@ -134,7 +133,7 @@ graph TD
 
 ```bash
 # Clone the repository
-git clone https://github.com/IamAntiHero/LHC-Event-Processor.git
+git clone https://github.com/HussamHaroon/LHC-Event-Processor.git
 cd LHC-Event-Processor
 ```
 
@@ -181,8 +180,8 @@ mvn exec:java -Dexec.mainClass="com.hussam.lhc.Main" -Dexec.args="--generate 100
 # Generate 1,000,000 test events (performance test)
 mvn exec:java -Dexec.mainClass="com.hussam.lhc.Main" -Dexec.args="--generate 1000000"
 
-# Process existing CSV files
-mvn exec:java -Dexec.mainClass="com.hussam.lhc.Main" -Dexec.args="data/your_events.csv"
+# Process existing CSV files from the command line
+mvn exec:java -Dexec.mainClass="com.hussam.lhc.ingestion.PipelineManager" -Dexec.args="data/your_events.csv"
 ```
 
 ### 5. Start the REST API
@@ -211,37 +210,56 @@ curl http://localhost:8080/api/events/statistics
 
 # Get system status
 curl http://localhost:8080/api/system/status
+
+# Start an ingestion pipeline for a CSV file in the ingestion directory (default: data/)
+curl -X POST "http://localhost:8080/api/system/ingestion?file=test_events.csv"
+
+# Start an ingestion pipeline with custom thread counts (accepted range 1-32)
+curl -X POST "http://localhost:8080/api/system/ingestion?file=test_events.csv&producers=4&consumers=4"
 ```
+
+Only one ingestion runs at a time. The endpoint answers **202 Accepted** with the system status, **400 Bad Request** for an invalid request, **404 Not Found** when the file is missing and **409 Conflict** when an ingestion is already running.
 
 ---
 
 ## Performance Benchmarks
 
-The system was benchmarked across 5 scenarios to measure throughput, memory usage, and scalability.
-
-| Benchmark | Configuration | Events | Throughput | Time (s) | Memory (MB) | Status |
-|-----------|--------------|--------|------------|----------|-------------|--------|
-| Baseline | 1 producer, 1 consumer | 10,000 | 803 events/sec | 12.45 | 8.2 | ✅ PASSED |
-| Multi-threaded (2x2) | 2 producers, 2 consumers | 50,000 | 3,191 events/sec | 15.67 | 18.7 | ✅ PASSED |
-| Multi-threaded (4x4) | 4 producers, 4 consumers | 100,000 | 5,287 events/sec | 18.92 | 35.4 | ✅ PASSED |
-| Database Stress | 4 producers, 4 consumers | 100,000 | 4,476 events/sec | 22.34 | 42.1 | ✅ PASSED |
-| End-to-End | 4 producers, 4 consumers | 1,000,000 | 5,040 events/sec | 198.45 | 387.2 | ✅ PASSED |
-
-### Key Performance Insights
-
-- **6.58x Speedup:** 4x4 multi-threading achieves **6.58× speedup** over baseline (5,287 vs 803 events/sec)
-- **Batch Inserts:** Database batch operations are **94x faster** than single-row inserts (~350ms for 1,000 events)
-- **Memory Efficiency:** Streaming I/O and bounded queues keep memory usage under 400 MB even for 1M events
-- **Scalability:** Linear memory scaling with **0.39 MB per 1,000 events**
-- **Optimal Configuration:** 4 producers, 4 consumers with 20,000-event queue provides best throughput
+All numbers in this section come from runs on one laptop (see [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md) for the machine, the exact commands and the limits of the measurement). The command-line numbers come from runs that generate a CSV file and process it into PostgreSQL, the benchmark suite numbers come from `mvn -Pbenchmark test`, and the REST request times were measured with `curl` against the running application. Everything was measured on one laptop, so the numbers depend on its hardware.
 
 ### Database Query Performance
 
-| Query Type | Average Time | Notes |
-|------------|--------------|-------|
-| Top 10 High-Energy Events | 8-12 ms | Uses `idx_energy_gev` |
-| Statistics Query | < 100 ms | Full table scan |
-| Count High-Energy Events | < 20 ms | Partial index scan |
+Measured request times of the REST API. The `particle_events` table held 300,957 rows, the application ran from the built jar on Temurin 17.0.21.1 with PostgreSQL 15.20 in Docker, and each endpoint was requested ten times with curl 8.16.0 on the same machine. The times are the full HTTP round trip including the JSON body.
+
+| Endpoint | Minimum | Median | Maximum |
+|----------|---------|--------|---------|
+| `GET /api/events/high-energy?limit=10` | 8.67 ms | 9.84 ms | 25.00 ms |
+| `GET /api/events/statistics` | 40.00 ms | 51.78 ms | 60.89 ms |
+| `GET /api/system/status` | 40.59 ms | 44.80 ms | 70.20 ms |
+
+### Command-Line Runs
+
+Each command-line run generates a CSV file with 500,000 events and processes it into PostgreSQL in a fresh JVM. The wall clock of such a run therefore includes writing the CSV file and starting the JVM; the pipeline's own processing time comes from its "Pipeline completed successfully in N ms" log line. Every run exited with code 0, the database held exactly as many rows as the CSV had above 50 GeV, and the event id sets of CSV and database were identical.
+
+| JDK | Wall clock (ms), min / median / max | Events per second, min / median / max | Pipeline time (ms), min / median / max |
+|-----|-------------------------------------|---------------------------------------|----------------------------------------|
+| Temurin 17.0.21.1 (6 runs) | 12,169 / 13,537 / 14,964 | 33,413.52 / 37,047.09 / 41,088.01 | 8,449 / 9,846 / 11,023 |
+| Oracle JDK 25 (build 25+37) (6 runs) | 10,643 / 12,918 / 16,685 | 29,967.03 / 38,707.43 / 46,979.23 | 7,948 / 9,942 / 12,370 |
+
+The spread between the six runs of one JDK is larger than the difference between the two JDKs.
+
+### Benchmark Suite
+
+`mvn -Pbenchmark test` runs the benchmark scenarios and writes `benchmark_results.txt` into the project root. The suite stores the processed events into an in-memory list, so it measures reading, parsing and the queue hand-off, but not PostgreSQL. Its scenarios differ in thread count, event count and queue size at the same time, and the first scenario runs in a JVM that has not warmed up, so the "Speedup" line of the suite is not a measurement of how the pipeline scales with the number of threads.
+
+| Scenario | Events | Threads | Queue capacity | Time (s) | Events per second |
+|----------|--------|---------|----------------|----------|-------------------|
+| Baseline (1x1) | 10,000 | 1x1 | 5,000 | 0.43 | 23,518 |
+| Multi-threaded (2x2) | 50,000 | 2x2 | 10,000 | 0.89 | 55,875 |
+| Multi-threaded (4x4) | 100,000 | 4x4 | 20,000 | 0.49 | 204,329 |
+| In-Memory Storage | 100,000 | 4x4 | 20,000 | 1.06 | 94,692 |
+| End-to-End Pipeline | 1,000,000 | 4x4 | 20,000 | 3.38 | 295,627 |
+
+The suite's own summary of this run reports `Speedup: 12.57x`; read it together with the explanation above.
 
 ---
 
@@ -251,37 +269,32 @@ This project uses GitHub Actions for continuous integration and deployment:
 
 ### Continuous Integration (CI)
 
-The CI pipeline runs on every push and pull request to ensure code quality and stability:
+The CI pipeline runs on every push and pull request to `main` and `develop`:
 
 - ✅ **Automated Build & Compilation**: Maven compiles and packages the application
-- ✅ **Unit & Integration Tests**: Full test suite with PostgreSQL service container
-- ✅ **Test Coverage Reporting**: JaCoCo generates coverage reports with 80% threshold
+- ✅ **Unit Tests**: The test suite runs against in-memory databases (H2), so no database service is required
+- ✅ **Test Coverage Reporting**: JaCoCo generates a coverage report that is uploaded to Codecov
 - ✅ **Code Quality Checks**:
-  - Checkstyle with Google Java Style guidelines
-  - SpotBugs for static bug detection
+  - Checkstyle with Google Java Style guidelines (informational: findings do not fail the build)
+  - SpotBugs for static bug detection (fails the build on findings); `spotbugs-excludes.xml` at the project root names the bug patterns that describe the intended design of specific classes, so the same pattern is still reported everywhere else
   - Reports uploaded as build artifacts
 - ✅ **CodeQL Security Scanning**:
-  - Runs on every push and PR to main branch
-  - Weekly scheduled scans
-  - Automatic vulnerability alerts in GitHub Security tab
+  - Runs on pushes and PRs to `main` and on a weekly schedule
+  - GitHub disables workflows after a period of repository inactivity; if the CodeQL workflow shows as disabled, enable it once from the **Actions** tab on GitHub
 - ✅ **Performance Benchmarks**:
-  - Runs on main branch pushes
-  - Manual trigger available via `workflow_dispatch`
-  - Results uploaded as artifacts
+  - Runs on `main` branch pushes, manual trigger available via `workflow_dispatch`
+  - Runs `mvn -B -Pbenchmark test`; throughput depends on the runner hardware, so results are informational
+  - Results are uploaded as artifacts
 
 ### Continuous Deployment (CD)
 
-The CD pipeline automates the release process:
+The CD pipeline publishes Docker images:
 
 - 🐳 **Docker Image Builds**:
-  - Triggers on version tags (`v*.*.*`)
+  - Triggers on version tags (`v*.*.*`), on published releases, and on manual dispatch
   - Pushes to GitHub Container Registry (ghcr.io)
-  - Tags: semantic version, major.minor, major, and `latest`
-- 📦 **GitHub Releases**:
-  - Automatic release creation on tags
-  - Includes JAR artifacts and docker-compose.yml
-  - Auto-generated release notes
-- 🏷️ **Semantic Versioning**: Follows semver.org specification
+  - Tags: semantic version, major.minor, major, and `latest` for version tags; a manual run tags the image with the branch name
+  - Uses the GitHub Actions cache for layer caching
 
 ### Dependency Management
 
@@ -297,16 +310,15 @@ The CD pipeline automates the release process:
 |----------|---------|---------|
 | CI/CD Pipeline | Push/PR | Build, test, coverage |
 | CodeQL Security Scan | Push/PR/Weekly | Security vulnerability detection |
-| CD Pipeline | Release Tags | Docker builds and releases |
+| CD Pipeline | Version tags, releases, manual | Docker image builds pushed to ghcr.io |
 | Performance Benchmarks | Push/Manual | Performance testing |
 | Dependabot | Weekly schedule | Dependency updates |
 
 ### Status Badges
 
-All workflows are monitored via badges at the top of this README:
+Workflow status is shown via badges at the top of this README:
 - CI/CD Pipeline status
 - CodeQL security scan status
-- Test coverage badge (80% threshold)
 
 ---
 
@@ -325,14 +337,14 @@ Decouples file reading (producers) from event processing (consumers) using a thr
 
 ### 2. Singleton Pattern
 
-Ensures thread-safe shared resources, particularly the database connection pool and poison pill termination flag.
+One `DatabaseManager` instance serves each application, and every instance owns one HikariCP connection pool.
 
-**Implementation:** `DatabaseManager` uses singleton pattern with static instance and synchronized initialization.
+**Implementation:** `DatabaseManager` is a plain class with a public constructor `(jdbcUrl, jdbcUser, jdbcPassword)`. In the REST application it is created once as a Spring bean by `DatabaseConfig` from the `spring.datasource.*` properties, and its pool is shut down when the application shuts down. The command-line tool calls the static `DatabaseManager.getInstance()`, which reads the `JDBC_URL`, `JDBC_USER` and `JDBC_PASSWORD` environment variables (defaults: `jdbc:postgresql://localhost:5432/lhc_events`, `postgres`, `password`) and returns a new instance whose pool the caller closes after the run.
 
 **Benefits:**
-- Single database connection shared across consumers
-- Efficient resource utilization
-- Thread-safe initialization
+- One HikariCP connection pool shared across consumer threads
+- Connection settings come from environment variables when running outside Spring
+- The pool lifecycle follows the application context in the REST application
 
 ### 3. Factory Pattern
 
@@ -363,7 +375,7 @@ Accumulates events in memory before writing to database in batches, dramatically
 **Implementation:** `EventConsumer` accumulates 1,000 events before calling `DatabaseManager.insertBatch()`.
 
 **Benefits:**
-- 94x faster than single inserts
+- One commit and one round trip per batch instead of one per event
 - Reduced database round-trips
 - Lower transaction overhead
 
@@ -384,24 +396,24 @@ Graceful shutdown mechanism using special marker objects to signal termination t
 
 ### Decision 1: Bounded Queue with Backpressure
 
-**Challenge:** Loading entire CSV files into memory caused `OutOfMemoryError` for large datasets (>500 MB).
+**Challenge:** Loading entire CSV files into memory caused `OutOfMemoryError` for large datasets.
 
-**Solution:** Implemented `ArrayBlockingQueue` with capacity of 20,000 events. Producers block when queue is full, automatically throttling based on consumer speed.
+**Solution:** Implemented `ArrayBlockingQueue` as the hand-off between producers and consumers. The class default capacity is 10,000 events, and both entry points (the command line and the REST ingestion endpoint) start the pipeline with a capacity of 5,000. Producers block when the queue is full, automatically throttling based on consumer speed.
 
-**Impact:** Prevents OOM errors, enables streaming I/O, and maintains memory usage under 400 MB even for 1M events. Queue utilization averages 72.8% for optimal throughput.
+**Impact:** Prevents OOM errors and enables streaming I/O, because the amount of data held in flight is capped by the queue capacity.
 
 **Trade-offs:**
-- Fixed memory overhead (~2.4 MB for queue)
-- Potential for producer blocking (mitigated by 4 producer threads)
+- Fixed memory overhead for the queue
+- Potential for producer blocking (mitigated by multiple producer threads)
 - Requires careful queue capacity tuning
 
 ### Decision 2: Batch Database Inserts
 
-**Challenge:** Single-row inserts were too slow for high-throughput processing (~75 seconds for 1,000 events).
+**Challenge:** One transaction and one round trip per event limits the throughput of high-volume processing.
 
 **Solution:** Implemented batch inserts with 1,000 events per batch and disabled auto-commit. Using `PreparedStatement.addBatch()` and `executeBatch()`.
 
-**Impact:** 94x faster than single inserts (~350ms for 1,000 events), 1000x fewer database transactions, reduced network round-trips.
+**Impact:** One commit per batch of 1,000 events instead of one per event, which means fewer transactions and fewer network round-trips.
 
 **Trade-offs:**
 - Larger batch rollback risk (mitigated with validation)
@@ -414,7 +426,7 @@ Graceful shutdown mechanism using special marker objects to signal termination t
 
 **Solution:** Used `BufferedReader.readLine()` to process files line-by-line without loading entire file into memory.
 
-**Impact:** Constant memory usage regardless of file size, ability to process multi-GB files with minimal heap (400 MB for 1M events).
+**Impact:** Memory usage stays the same regardless of file size, so files of several gigabytes can be processed with a small heap.
 
 **Trade-offs:**
 - Slightly slower than memory-mapped I/O for small files
@@ -427,7 +439,7 @@ Graceful shutdown mechanism using special marker objects to signal termination t
 
 **Solution:** Dual-mechanism shutdown using (1) Poison pill events placed in queue for each consumer, and (2) Atomic termination flag checked when queue is empty.
 
-**Impact:** All events are processed before shutdown, data integrity maintained, clean application exit in < 100ms.
+**Impact:** All events are processed before shutdown, data integrity maintained, clean application exit.
 
 **Trade-offs:**
 - Slight code complexity
@@ -440,11 +452,11 @@ Graceful shutdown mechanism using special marker objects to signal termination t
 
 **Solution:** Selected `ArrayBlockingQueue` (fixed capacity, array-backed) over `LinkedBlockingQueue` (unbounded, linked list).
 
-**Impact:** Predictable memory usage, better cache locality, faster access for bounded queue use case. Suitable for 20,000 event capacity.
+**Impact:** Predictable memory usage, better cache locality, faster access for bounded queue use case. The capacities in use are small and fixed: the class default is 10,000 events, and both entry points start the pipeline with 5,000.
 
 **Trade-offs:**
 - Fixed capacity (requires tuning)
-- Slower for very high contention (> 8 threads)
+- Slower under very high contention
 - Cannot resize after creation
 
 ---
@@ -454,17 +466,22 @@ Graceful shutdown mechanism using special marker objects to signal termination t
 ```
 LHC-Event-Processor/
 │
-├── data/                                          # CSV data files
+├── data/                                          # CSV data files (ingestion directory)
 ├── src/
 │   ├── main/
 │   │   ├── java/com/hussam/lhc/
 │   │   │   ├── api/
 │   │   │   │   ├── Application.java           # Spring Boot entry point
 │   │   │   │   ├── config/
+│   │   │   │   │   ├── DatabaseConfig.java     # DatabaseManager Spring bean
 │   │   │   │   │   └── OpenApiConfig.java      # OpenAPI/Swagger config
 │   │   │   │   ├── EventController.java        # Events query endpoints
 │   │   │   │   ├── HomeController.java         # Home page
-│   │   │   │   ├── SystemController.java       # System monitoring endpoints
+│   │   │   │   ├── IngestionService.java       # Starts pipelines for the REST API
+│   │   │   │   ├── IngestionValidationException.java    # Invalid ingestion request
+│   │   │   │   ├── IngestionFileNotFoundException.java   # Missing ingestion file
+│   │   │   │   ├── IngestionAlreadyRunningException.java # Ingestion already running
+│   │   │   │   ├── SystemController.java       # System monitoring and ingestion endpoints
 │   │   │   │   ├── SystemMonitor.java          # Metrics tracking service
 │   │   │   │   └── SystemStatus.java           # System status DTO
 │   │   │   ├── database/
@@ -482,12 +499,22 @@ LHC-Event-Processor/
 │   │   │   │   └── ParticleType.java           # Particle type enum
 │   │   │   └── Main.java                       # Pipeline entry point
 │   │   └── resources/
-│   │       └── application.properties          # Spring Boot config
+│   │       ├── application.properties          # Spring Boot config
+│   │       └── application-docker.properties   # Spring Boot config for the docker profile
 │   └── test/
-│       └── java/com/hussam/lhc/
-│           ├── BenchmarkTest.java               # Performance test suite
-│           ├── EventControllerIntegrationTest.java # API integration tests
-│           └── TestRunner.java                  # Test execution
+│       ├── java/com/hussam/lhc/
+│       │   ├── api/
+│       │   │   ├── EventControllerTest.java    # API controller tests
+│       │   │   ├── IngestionServiceTest.java   # Ingestion endpoint tests
+│       │   │   └── IngestionTestConfig.java    # Test configuration for the API tests
+│       │   ├── ingestion/
+│       │   │   └── PipelineManagerTest.java    # Pipeline tests
+│       │   ├── BenchmarkTest.java               # Performance test suite
+│       │   ├── TestRunner.java                  # Test execution
+│       │   └── UnifiedTestConfig.java           # In-memory test database for the tests
+│       └── resources/
+│           ├── application.properties          # Spring Boot config for tests
+│           └── application-test.properties     # Spring Boot config for the test profile
 │
 ├── pom.xml                                       # Maven build configuration
 ├── docker-compose.yml                            # PostgreSQL container
@@ -517,16 +544,16 @@ curl http://localhost:8080/api
 **Response:**
 ```json
 {
+  "endpoints": [
+    "/api/events/high-energy",
+    "/api/events/statistics",
+    "/api/system/status",
+    "/api/system/ingestion"
+  ],
   "application": "LHC Event Processor API",
   "version": "1.0.0",
   "status": "running",
-  "timestamp": "2024-01-15T10:30:00Z",
-  "endpoints": [
-    "/api",
-    "/api/events/high-energy",
-    "/api/events/statistics",
-    "/api/system/status"
-  ]
+  "timestamp": "2026-12-14T17:04:33.822897400Z"
 }
 ```
 
@@ -603,7 +630,43 @@ curl http://localhost:8080/api/system/status
 }
 ```
 
-`status` is `"PROCESSING"` while a pipeline is running in the application and `"IDLE"` otherwise. While a pipeline is running, `queueSize`, `activeProducers`, `activeConsumers`, `processedCount` and `eventsPerSecond` describe that pipeline. When no pipeline is running, `processedCount` is the number of events in the database and `eventsPerSecond` is `0.0`.
+`status` is `"PROCESSING"` while a pipeline is running in the application and `"IDLE"` otherwise. While a pipeline is running, `queueSize`, `activeProducers`, `activeConsumers`, `processedCount` and `eventsPerSecond` describe that pipeline. When no pipeline is running, `processedCount` is the number of events in the database and `eventsPerSecond` is `0.0`. A pipeline started from the command line runs in a separate process and is not reported by this endpoint. `databaseStatus` is `"UP"` or `"DOWN"` depending on whether the database answers a simple query.
+
+#### 5. POST /api/system/ingestion
+Start an ingestion pipeline for a CSV file from the ingestion directory. The pipeline runs in the background inside the REST application and stores the events with energy above 50 GeV in the database; the response is the system status at the moment the ingestion was accepted.
+
+**Parameters:**
+- `file` (string, required) - Plain file name inside the ingestion directory. Names with path separators, `..`, absolute paths or a drive prefix are rejected
+- `producers` (int, optional, default: 2) - Number of producer threads, accepted range 1-32
+- `consumers` (int, optional, default: 2) - Number of consumer threads, accepted range 1-32
+
+```bash
+# Start an ingestion with default thread counts
+curl -X POST "http://localhost:8080/api/system/ingestion?file=test_events.csv"
+
+# Start an ingestion with custom thread counts
+curl -X POST "http://localhost:8080/api/system/ingestion?file=test_events.csv&producers=4&consumers=4"
+```
+
+**Status Codes:**
+- `202 Accepted` - Ingestion started; the body is the current system status (same shape as `GET /api/system/status`)
+- `400 Bad Request` - The file name is not a plain name inside the ingestion directory, or `producers`/`consumers` is outside 1-32
+- `404 Not Found` - The file does not exist in the ingestion directory
+- `409 Conflict` - An ingestion pipeline is already running; only one ingestion runs at a time
+- `500 Internal Server Error` - Failed to start the ingestion
+
+Error responses have an empty body. The directory with the CSV files is configured with `app.ingestion.directory` (default `data`).
+
+#### While the Database Does Not Answer
+
+Requests that need the database wait for a pool connection until the connection timeout of the pool, 5,000 ms (set in `DatabaseManager.initializeConnectionPool`), and then answer:
+
+- `GET /api/system/status` answers **200** with `"databaseStatus":"DOWN"` and `"processedCount":0`; the number of stored events cannot be read while the database does not answer
+- `GET /api/events/statistics` answers **500** with an empty body
+- `GET /api/events/high-energy` answers **500**
+- `POST /api/system/ingestion` answers **202**; the pipeline stops in the background and the status returns to `IDLE`. The reason for the failed ingestion is in the application log, not in the status
+
+The read queries either answer or fail as a whole, so a failed read is never reported as zeros. When the database answers again, the endpoints answer normally again.
 
 ### Interactive Documentation
 
@@ -626,13 +689,19 @@ http://localhost:8080/swagger-ui.html
 | `SERVER_PORT` | `8080` | Server port |
 | `SPRING_PROFILES_ACTIVE` | `default` | Active Spring profile |
 
+### Application Properties
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `app.ingestion.directory` | `data` | Directory that holds the CSV files the ingestion endpoint accepts (set in `application.properties` and `application-docker.properties`) |
+
 ### Pipeline Configuration (in `PipelineManager.java`)
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `PRODUCER_THREADS` | 4 | Number of file reader threads |
 | `CONSUMER_THREADS` | 4 | Number of event processor threads |
-| `QUEUE_CAPACITY` | 20,000 | Maximum events in queue |
+| `QUEUE_CAPACITY` | 10,000 | Maximum events in queue |
 | `BATCH_SIZE` | 1,000 | Events per database batch |
 | `ENERGY_THRESHOLD` | 50.0 | Minimum energy for filtering (GeV) |
 
@@ -671,41 +740,41 @@ java -Xms2g -Xmx4g \
 ### Run All Tests
 
 ```bash
-# Run unit and integration tests
+# Run the test suite (uses in-memory databases, no external services required)
 mvn test
-
-# Run with coverage report
-mvn test jacoco:report
-
-# View coverage report
-open target/site/jacoco/index.html
 ```
+
+`mvn test` runs the unit and integration tests against in-memory test databases: `api/EventControllerTest`, `api/HomeControllerTest`, `api/IngestionServiceTest`, `api/UnreachableDatabaseTest` and `ingestion/PipelineManagerTest`.
 
 ### Run Specific Test
 
 ```bash
-# Run benchmark tests
-mvn test -Dtest=BenchmarkTest
-
-# Run API integration tests
-mvn test -Dtest=EventControllerIntegrationTest
+# Run API controller tests
+mvn test -Dtest=EventControllerTest
 ```
 
-### Run Integration Tests
+The default test run excludes the benchmark group; the benchmark suite runs with `mvn -Pbenchmark test` (see below).
+
+### Run Benchmarks
 
 ```bash
-# Windows
-run-integration-tests.bat
-
-# Linux/Mac
-./run-integration-tests.sh
+# Runs the benchmark suite and writes benchmark_results.txt into the project root
+mvn -Pbenchmark test
 ```
+
+Throughput depends on the machine the benchmarks run on, so treat the numbers as indicative.
 
 ### Test Coverage
 
-- Target: 80% line coverage
-- Enforced by JaCoCo Maven plugin
-- Report generated in `target/site/jacoco/index.html`
+Measured with JaCoCo 0.8.16 on Temurin 17.0.21.1: line coverage 61.99% (543 of 876 lines), branch coverage 43.33% (104 of 240 branches), 97 of 133 methods covered. On Oracle JDK 25 the same test run gives the same line coverage and a branch coverage of 43.75%. The uncovered lines are almost entirely the JDBC code of `DatabaseManager` and the command-line generator `Main`: the tests run against in-memory test databases, so no test opens a real PostgreSQL connection.
+
+```bash
+# Produce the coverage report, then open target/site/jacoco/index.html
+mvn clean test
+open target/site/jacoco/index.html
+```
+
+The coverage report is also uploaded to Codecov in CI.
 
 ---
 
@@ -749,7 +818,9 @@ docker run -d \
 | Service | Image | Ports | Description |
 |---------|-------|-------|-------------|
 | `postgres` | postgres:15 | 5432 | PostgreSQL database |
-| `app` | lhc-event-processor:latest | 8080 | Spring Boot application |
+| `app` | Built from the `Dockerfile` by Docker Compose | 8080 | Spring Boot application |
+
+The application image runs the jar with an embedded Java 17 runtime, connects to PostgreSQL through the `JDBC_URL` environment variable, and uses the directory mounted at `/app/data` as its ingestion directory: a CSV file placed there can be ingested with `POST /api/system/ingestion`. Published images of the CD workflow are available at `ghcr.io/HussamHaroon/LHC-Event-Processor`.
 
 ---
 

@@ -10,10 +10,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import org.springframework.stereotype.Component;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
-import jakarta.annotation.PostConstruct;
 
 /**
  * Manages database connections and operations for storing particle events.
@@ -25,34 +21,43 @@ import jakarta.annotation.PostConstruct;
  * <strong>WARNING:</strong> Database credentials should use environment variables in production.
  * </p>
  */
-@Component
-@Profile("!test")
 public class DatabaseManager {
     private static final Logger LOGGER = Logger.getLogger(DatabaseManager.class.getName());
     private HikariDataSource dataSource;
 
-    @Value("${spring.datasource.url}")
-    private String jdbcUrl;
-
-    @Value("${spring.datasource.username}")
-    private String jdbcUser;
-
-    @Value("${spring.datasource.password}")
-    private String jdbcPassword;
+    private final String jdbcUrl;
+    private final String jdbcUser;
+    private final String jdbcPassword;
 
     /**
-     * Constructs a new DatabaseManager and initializes the database connection and schema.
+     * Constructs a DatabaseManager for the given database and initializes the
+     * database connection and schema.
      * <p>
-     * This constructor creates necessary tables and indexes if they don't exist.
+     * This constructor creates the connection pool and the necessary tables and
+     * indexes if they don't exist.
      * </p>
+     *
+     * @param jdbcUrl the JDBC URL of the database
+     * @param jdbcUser the database user
+     * @param jdbcPassword the database password
      */
-    public DatabaseManager() {
-    }
-
-    @PostConstruct
-    public void init() {
+    public DatabaseManager(String jdbcUrl, String jdbcUser, String jdbcPassword) {
+        this.jdbcUrl = jdbcUrl;
+        this.jdbcUser = jdbcUser;
+        this.jdbcPassword = jdbcPassword;
         initializeConnectionPool();
         initializeSchema();
+    }
+
+    /**
+     * Constructs a DatabaseManager without connection settings, for subclasses that
+     * keep their events somewhere other than a JDBC database (the in-memory databases
+     * of the tests). Such subclasses override the methods that use the connection pool.
+     */
+    protected DatabaseManager() {
+        this.jdbcUrl = null;
+        this.jdbcUser = null;
+        this.jdbcPassword = null;
     }
 
     /**
@@ -66,13 +71,11 @@ public class DatabaseManager {
      *
      * @return a new DatabaseManager instance
      */
-    public static synchronized DatabaseManager getInstance() {
-        DatabaseManager instance = new DatabaseManager();
-        instance.jdbcUrl = System.getenv().getOrDefault("JDBC_URL", "jdbc:postgresql://localhost:5432/lhc_events");
-        instance.jdbcUser = System.getenv().getOrDefault("JDBC_USER", "postgres");
-        instance.jdbcPassword = System.getenv().getOrDefault("JDBC_PASSWORD", "password");
-        instance.init();
-        return instance;
+    public static DatabaseManager getInstance() {
+        return new DatabaseManager(
+                System.getenv().getOrDefault("JDBC_URL", "jdbc:postgresql://localhost:5432/lhc_events"),
+                System.getenv().getOrDefault("JDBC_USER", "postgres"),
+                System.getenv().getOrDefault("JDBC_PASSWORD", "password"));
     }
 
     /**
@@ -88,7 +91,10 @@ public class DatabaseManager {
         // 5 idle connections ensures quick response to sudden traffic spikes.
         config.setMaximumPoolSize(20);
         config.setMinimumIdle(5);
-        config.setConnectionTimeout(30000);
+        // A connection is only waited for when the database is unreachable or every
+        // connection is in use. Five seconds bounds that wait for the status endpoint
+        // and for a pipeline that runs while the database is unreachable.
+        config.setConnectionTimeout(5000);
         config.setIdleTimeout(600000);
         config.setMaxLifetime(1800000);
         config.setPoolName("LHC-HikariCP");
@@ -325,8 +331,11 @@ public class DatabaseManager {
 
         } catch (SQLException e) {
             LOGGER.log(Level.SEVERE, "Failed to retrieve statistics", e);
+            throw new RuntimeException("Statistics query failed", e);
         }
 
+        // Reached only when the query answers without a row, which an aggregate
+        // without GROUP BY does not do.
         return new DatabaseStatistics(0, 0.0, 0.0, 0.0, 0);
     }
 

@@ -40,22 +40,32 @@ public class SystemMonitor {
      * <p>
      * The queue depth, active threads and throughput come from the pipelines that are
      * running in this application. When no pipeline is running, the processed count is
-     * the number of events in the database and the throughput is zero.
+     * the number of events in the database and the throughput is zero. While the
+     * database does not answer, the status reports the database as down and the
+     * processed count as zero, because the number of stored events cannot be read.
      * </p>
      *
      * @return a SystemStatus object containing current system metrics
      */
     public SystemStatus getSystemStatus() {
-        DatabaseManager.DatabaseStatistics stats = databaseManager.getStatistics();
+        // The availability check comes first. While the database does not answer, the
+        // status is built without a statistics query, so the outage is reported after a
+        // single wait for a connection.
+        boolean databaseAvailable = databaseManager.isDatabaseAvailable();
+        DatabaseManager.DatabaseStatistics stats = databaseAvailable ? databaseManager.getStatistics() : null;
         PipelineManager.LiveStatistics live = PipelineManager.getLiveStatistics();
 
-        boolean databaseAvailable = databaseManager.isDatabaseAvailable();
         String databaseStatus = databaseAvailable ? "UP" : "DOWN";
         String status = live.runningPipelines > 0 ? "PROCESSING" : "IDLE";
         long uptimeMillis = Duration.between(APPLICATION_START_TIME, Instant.now()).toMillis();
         String uptime = formatUptime(uptimeMillis);
 
-        long processedCount = live.runningPipelines > 0 ? live.processedEvents : stats.totalEvents;
+        long processedCount = 0;
+        if (live.runningPipelines > 0) {
+            processedCount = live.processedEvents;
+        } else if (stats != null) {
+            processedCount = stats.totalEvents;
+        }
         double eventsPerSecond = live.eventsPerSecond;
 
         LOGGER.info(String.format("System status: %s, database: %s, producers: %d, consumers: %d, " +

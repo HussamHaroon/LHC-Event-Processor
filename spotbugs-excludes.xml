@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Findings that SpotBugs leaves out for this project.
+
+    Every entry names one bug pattern together with the classes where that
+    pattern describes the intended design, so the same pattern is still
+    reported everywhere else.
+-->
+<FindBugsFilter>
+
+    <!-- These classes keep the collaborators they are given, because passing
+         them on to the threads of a pipeline is their purpose. -->
+    <Match>
+        <Or>
+            <Class name="com.hussam.lhc.api.EventController"/>
+            <Class name="com.hussam.lhc.api.SystemMonitor"/>
+            <Class name="com.hussam.lhc.api.IngestionService"/>
+            <Class name="com.hussam.lhc.ingestion.PipelineManager"/>
+            <Class name="com.hussam.lhc.ingestion.CsvProducer"/>
+            <Class name="com.hussam.lhc.ingestion.EventConsumer"/>
+        </Or>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+
+    <!-- These constructors do all of their work at once, opening the connection
+         pool and checking the arguments, so that no half-built object exists. -->
+    <Match>
+        <Or>
+            <Class name="com.hussam.lhc.database.DatabaseManager"/>
+            <Class name="com.hussam.lhc.model.ParticleEvent"/>
+        </Or>
+        <Bug pattern="CT_CONSTRUCTOR_THROW"/>
+    </Match>
+
+    <!-- A poison pill is recognised by its values, so it needs no equals of its own. -->
+    <Match>
+        <Class name="com.hussam.lhc.ingestion.PoisonPill"/>
+        <Bug pattern="EQ_DOESNT_OVERRIDE_EQUALS"/>
+    </Match>
+
+</FindBugsFilter>

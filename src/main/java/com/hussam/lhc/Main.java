@@ -79,7 +79,11 @@ public class Main {
      */
     private static void generateTestFile(String filename, int rows) throws IOException {
         Path path = Paths.get(filename);
-        Files.createDirectories(path.getParent());
+        // A plain file name has no parent directory to create.
+        Path directory = path.getParent();
+        if (directory != null) {
+            Files.createDirectories(directory);
+        }
 
         Random random = new Random();
         String[] particleTypes = {"ELECTRON", "MUON", "PROTON"};

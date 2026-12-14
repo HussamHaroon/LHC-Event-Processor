@@ -13,23 +13,23 @@ curl http://localhost:8080/api
 **Response:**
 ```json
 {
+  "endpoints": [
+    "/api/events/high-energy",
+    "/api/events/statistics",
+    "/api/system/status",
+    "/api/system/ingestion"
+  ],
   "application": "LHC Event Processor API",
   "version": "1.0.0",
   "status": "running",
-  "timestamp": "2024-01-15T10:30:00Z",
-  "endpoints": [
-    "/api",
-    "/api/events/high-energy",
-    "/api/events/statistics",
-    "/api/system/status"
-  ]
+  "timestamp": "2026-12-14T17:04:33.822897400Z"
 }
 ```
 
 ---
 
 ### 2. GET /api/events/high-energy
-**Description:** Query high-energy particle collision events
+**Description:** Query high-energy particle collision events. Returns the events with energy at or above the threshold, ordered by energy descending.
 
 **Query Parameters:**
 
@@ -37,6 +37,18 @@ curl http://localhost:8080/api
 |-----------|------|----------|------|-------------|
 | `limit` | int | 10 | 1000 | Maximum number of events to return |
 | `minEnergy` | double | 50.0 | N/A | Minimum energy threshold in GeV |
+
+**Parameter Handling:**
+- `limit` of 0 or negative falls back to the default of 10
+- `limit` above 1000 is capped at 1000
+- Negative `minEnergy` falls back to the default of 50.0
+
+**Status Codes:**
+
+| Status | Description |
+|--------|-------------|
+| 200 OK | Events retrieved |
+| 500 Internal Server Error | Failed to query the database |
 
 **Examples:**
 
@@ -100,6 +112,15 @@ Get database statistics.
 
 **Note:** Energy fields are numbers rounded to 2 decimal places. Count fields are integers.
 
+**Status Codes:**
+
+| Status | Description |
+|--------|-------------|
+| 200 OK | Statistics retrieved |
+| 500 Internal Server Error | Failed to retrieve statistics |
+
+**Note:** The statistics query either answers or fails as a whole; a failed read is never reported as zeros. When the database does not answer, the endpoint answers 500 with an empty body after the connection timeout of the pool (see [While the Database Does Not Answer](#while-the-database-does-not-answer)).
+
 ---
 
 ### 4. GET /api/system/status
@@ -107,6 +128,13 @@ Get system health and performance metrics.
 
 **Query Parameters:**
 - None required
+
+**Status Codes:**
+
+| Status | Description |
+|--------|-------------|
+| 200 OK | Status retrieved |
+| 500 Internal Server Error | Failed to retrieve the status |
 
 **Response Fields:**
 
@@ -124,6 +152,54 @@ Get system health and performance metrics.
 **Status Values:**
 - `"IDLE"` - No pipeline is running
 - `"PROCESSING"` - A pipeline is reading and processing events
+
+**Note:** A pipeline started from the command line runs in a separate process and is not reported by this endpoint. The metrics describe the pipelines that run inside the REST application.
+
+---
+
+### 5. POST /api/system/ingestion
+Start an ingestion pipeline for a CSV file from the ingestion directory. The pipeline runs in the background inside the REST application and stores the events with energy above 50 GeV in the database. The response is the system status at the moment the ingestion was accepted, with the same fields as `GET /api/system/status`; the status is `PROCESSING` while the pipeline runs.
+
+Only one ingestion runs at a time. The CSV file must be a plain file name inside the ingestion directory configured with `app.ingestion.directory` (default `data`).
+
+**Request Parameters:**
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `file` | string | Yes | - | Plain file name inside the ingestion directory. Names with path separators, `..`, absolute paths or a drive prefix are rejected |
+| `producers` | int | No | 2 | Number of producer threads, accepted range 1-32 |
+| `consumers` | int | No | 2 | Number of consumer threads, accepted range 1-32 |
+
+**Example:**
+```bash
+curl -X POST "http://localhost:8080/api/system/ingestion?file=events.csv&producers=4&consumers=4"
+```
+
+**Response (202 Accepted):**
+```json
+{
+  "status": "PROCESSING",
+  "queueSize": 0,
+  "databaseStatus": "UP",
+  "activeProducers": 2,
+  "activeConsumers": 2,
+  "processedCount": 0,
+  "eventsPerSecond": 0.0,
+  "uptime": "0d 0h 5m 30s"
+}
+```
+
+**Status Codes:**
+
+| Status | Description |
+|--------|-------------|
+| 202 Accepted | Ingestion started; the body is the current system status |
+| 400 Bad Request | The file name is not a plain name inside the ingestion directory, or `producers`/`consumers` is outside 1-32 |
+| 404 Not Found | The file does not exist in the ingestion directory |
+| 409 Conflict | An ingestion pipeline is already running |
+| 500 Internal Server Error | Failed to start the ingestion |
+
+Error responses have an empty body.
 
 ---
 
@@ -150,6 +226,12 @@ curl http://localhost:8080/api/events/statistics
 
 # Get system status
 curl http://localhost:8080/api/system/status
+
+# Start an ingestion pipeline (runs in the background)
+curl -X POST "http://localhost:8080/api/system/ingestion?file=events.csv"
+
+# Start an ingestion pipeline with custom thread counts
+curl -X POST "http://localhost:8080/api/system/ingestion?file=events.csv&producers=4&consumers=4"
 ```
 
 ---
@@ -159,15 +241,17 @@ curl http://localhost:8080/api/system/status
 | Status | Description |
 |---------|-------------|
 | 200 OK | Request successful |
-| 400 Bad Request | Invalid parameters |
-| 404 Not Found | Endpoint not found |
+| 202 Accepted | Ingestion started |
+| 400 Bad Request | Invalid parameters or invalid ingestion request |
+| 404 Not Found | Missing ingestion file or unknown endpoint |
+| 409 Conflict | An ingestion pipeline is already running |
 | 500 Internal Server Error | Database or server error |
 
 ---
 
 ## CORS
 
-Cross-Origin Resource Sharing is enabled for all origins:
+Cross-Origin Resource Sharing is enabled for all origins on the event and system endpoints:
 ```java
 @CrossOrigin(origins = "*", maxAge = 3600)
 ```
@@ -202,19 +286,33 @@ All responses are in JSON format with `Content-Type: application/json`.
 
 ### Example Error Response
 ```bash
-curl http://localhost:8080/api/events/nonexistent
+curl http://localhost:8080/api/does-not-exist
 ```
 
 **Response:**
 ```json
 {
-  "timestamp": "2024-01-15T10:30:00Z",
+  "timestamp": "2026-12-14T16:49:27.041Z",
   "status": 404,
   "error": "Not Found",
-  "message": "No handler found for GET /api/events/nonexistent",
-  "path": "/api/events/nonexistent"
+  "path": "/api/does-not-exist"
 }
 ```
+
+**Ingestion Errors:** The ingestion endpoint answers an invalid request with `400`, a missing file with `404` and a request while another ingestion runs with `409`. These error responses have an empty body.
+
+### While the Database Does Not Answer
+
+Requests that need the database wait for a pool connection until the connection timeout of the pool, 5,000 ms (set in `DatabaseManager.initializeConnectionPool`), and then answer:
+
+| Endpoint | Response |
+|----------|----------|
+| `GET /api/system/status` | 200 with `"databaseStatus":"DOWN"` and `"processedCount":0`; the number of stored events cannot be read while the database does not answer |
+| `GET /api/events/statistics` | 500 with an empty body |
+| `GET /api/events/high-energy` | 500 |
+| `POST /api/system/ingestion` | 202; the pipeline stops in the background and the status returns to `IDLE`. The reason for the failed ingestion is in the application log, not in the status |
+
+The read queries either answer or fail as a whole, so a failed read is never reported as zeros. When the database answers again, the endpoints answer normally again.
 
 ---
 
@@ -222,12 +320,13 @@ curl http://localhost:8080/api/events/nonexistent
 
 ### Expected Response Times
 
-| Limit | Expected Time | Notes |
-|-------|---------------|-------|
-| 10 | < 50ms | Default, fast |
-| 100 | < 200ms | Small dataset |
-| 500 | < 800ms | Medium dataset |
-| 1000 | < 2s | Large dataset, uses max limit |
+Measured request times of the REST API (see [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) for the full conditions): REST application started from the built jar on Temurin 17.0.21.1, PostgreSQL 15.20 in Docker, `particle_events` table with 300,957 rows, ten requests per endpoint with curl 8.16.0 on the same machine. The times are the full HTTP round trip including the JSON body and depend on the hardware they were measured on.
+
+| Endpoint | Minimum | Median | Maximum |
+|----------|---------|--------|---------|
+| `GET /api/events/high-energy?limit=10` | 8.67 ms | 9.84 ms | 25.00 ms |
+| `GET /api/events/statistics` | 40.00 ms | 51.78 ms | 60.89 ms |
+| `GET /api/system/status` | 40.59 ms | 44.80 ms | 70.20 ms |
 
 ### Caching
 

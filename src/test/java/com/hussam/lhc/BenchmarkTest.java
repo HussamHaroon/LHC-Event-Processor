@@ -25,6 +25,8 @@ import java.util.logging.SimpleFormatter;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+// The benchmark suite runs in the benchmark Maven profile
+@Tag("benchmark")
 @ActiveProfiles("test")
 @Import(com.hussam.lhc.UnifiedTestConfig.class)
 public class BenchmarkTest {

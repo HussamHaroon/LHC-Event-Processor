@@ -59,6 +59,8 @@ public class CsvProducer implements Runnable {
         try (BufferedReader reader = Files.newBufferedReader(csvFile)) {
             String line;
             int lineNumber = 0;
+            // Per-producer count, because the shared counter also counts the other producers.
+            long eventsRead = 0;
 
             while ((line = reader.readLine()) != null && !Thread.currentThread().isInterrupted()) {
                 lineNumber++;
@@ -80,6 +82,7 @@ public class CsvProducer implements Runnable {
                     }
 
                     long count = eventCounter.incrementAndGet();
+                    eventsRead++;
                     long currentTime = System.currentTimeMillis();
 
                     if (currentTime - lastLogTime >= LOG_INTERVAL) {
@@ -98,9 +101,16 @@ public class CsvProducer implements Runnable {
                 }
             }
 
-            long elapsed = System.currentTimeMillis() - startTime;
-            LOGGER.info(String.format("Producer completed for file %s. Processed %,d events in %,d ms (%.0f events/sec)",
-                    csvFile.getFileName(), eventCounter.get(), elapsed, (eventCounter.get() * 1000.0) / elapsed));
+            // The completion summary only applies to files that were read to their end;
+            // an interrupted thread left the rest of the file unread.
+            if (Thread.currentThread().isInterrupted()) {
+                LOGGER.info(String.format("Producer stopped early for file %s after reading %,d events",
+                        csvFile.getFileName(), eventsRead));
+            } else {
+                long elapsed = System.currentTimeMillis() - startTime;
+                LOGGER.info(String.format("Producer completed for file %s. Processed %,d events in %,d ms (%.0f events/sec)",
+                        csvFile.getFileName(), eventCounter.get(), elapsed, (eventCounter.get() * 1000.0) / elapsed));
+            }
 
         } catch (IOException e) {
             LOGGER.log(Level.SEVERE, String.format("Failed to read file: %s", csvFile), e);

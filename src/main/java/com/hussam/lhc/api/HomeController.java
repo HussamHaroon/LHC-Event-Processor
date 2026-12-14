@@ -25,7 +25,8 @@ public class HomeController {
         response.put("endpoints", new String[]{
                 "/api/events/high-energy",
                 "/api/events/statistics",
-                "/api/system/status"
+                "/api/system/status",
+                "/api/system/ingestion"
         });
         return response;
     }

@@ -48,8 +48,12 @@ public class PipelineManager {
     private AtomicInteger activeConsumers;
     private AtomicInteger failedTasks;
     private DatabaseManager dbManager;
-    private boolean isRunning;
-    private long pipelineStartTime;
+    // A database manager that was passed in belongs to the caller and stays open.
+    private final boolean ownsDbManager;
+    // Both are written by the thread that runs the pipeline and read by the threads
+    // that ask for the state of the pipeline.
+    private volatile boolean isRunning;
+    private volatile long pipelineStartTime;
 
     /**
      * Constructs a PipelineManager with the specified configuration.
@@ -59,10 +63,7 @@ public class PipelineManager {
      * @param queueCapacity the capacity of the event queue
      */
     public PipelineManager(int producerThreads, int consumerThreads, int queueCapacity) {
-        this.producerThreads = producerThreads;
-        this.consumerThreads = consumerThreads;
-        this.queueCapacity = queueCapacity;
-        this.isRunning = false;
+        this(producerThreads, consumerThreads, queueCapacity, null);
     }
 
     /**
@@ -78,6 +79,7 @@ public class PipelineManager {
         this.consumerThreads = consumerThreads;
         this.queueCapacity = queueCapacity;
         this.dbManager = dbManager;
+        this.ownsDbManager = dbManager == null;
         this.isRunning = false;
     }
 
@@ -171,7 +173,11 @@ public class PipelineManager {
                 LOGGER.info("All producers completed, sending poison pills to consumers");
                 poisonPill.signalTermination();
                 for (int i = 0; i < consumerThreads; i++) {
-                    eventQueue.offer(poisonPill, 1, TimeUnit.SECONDS);
+                    // A pill that does not fit into a full queue is not needed: the consumers
+                    // also stop on the termination flag once they have emptied the queue.
+                    if (!eventQueue.offer(poisonPill, 1, TimeUnit.SECONDS)) {
+                        LOGGER.warning("A poison pill did not fit into the queue; the consumers stop on the termination flag");
+                    }
                 }
             }
 
@@ -197,8 +203,13 @@ public class PipelineManager {
                     totalConsumed.get()));
             LOGGER.info(String.format("Throughput: %.0f events/second", (eventCounter.get() * 1000.0) / elapsed));
 
-            DatabaseManager.DatabaseStatistics dbStats = dbManager.getStatistics();
-            LOGGER.info("Database Statistics: " + dbStats.toString());
+            try {
+                LOGGER.info("Database Statistics: " + dbManager.getStatistics().toString());
+            } catch (RuntimeException e) {
+                // Every event was processed at this point, so the run stands on the
+                // counters above even when the statistics cannot be read any more.
+                LOGGER.warning("Database statistics are not available after the run: " + e.getMessage());
+            }
 
             return true;
 
@@ -209,7 +220,7 @@ public class PipelineManager {
             return false;
         } finally {
             RUNNING_PIPELINES.remove(this);
-            if (dbManager != null) {
+            if (dbManager != null && ownsDbManager) {
                 dbManager.shutdown();
             }
             isRunning = false;
@@ -254,7 +265,7 @@ public class PipelineManager {
             poisonPill.signalTermination();
         }
 
-        if (dbManager != null) {
+        if (dbManager != null && ownsDbManager) {
             dbManager.shutdown();
         }
 
@@ -415,6 +426,24 @@ public class PipelineManager {
      * @param args command line arguments, where each argument should be a path to a CSV file
      */
     public static void main(String[] args) {
+        try {
+            int exitCode = runFromCommandLine(args);
+            if (exitCode != 0) {
+                System.exit(exitCode);
+            }
+        } catch (Exception e) {
+            System.exit(logFailure(e));
+        }
+    }
+
+    /**
+     * Runs the command line pipeline and returns the exit code of the run, so the
+     * command line logic can be exercised without ending the process.
+     *
+     * @param args command line arguments, where each argument should be a path to a CSV file
+     * @return 0 when every event was processed or no files were given, 1 otherwise
+     */
+    static int runFromCommandLine(String[] args) {
         LOGGER.info("LHC Event Processor - Starting Pipeline Manager");
 
         List<Path> testFiles = new ArrayList<>();
@@ -424,12 +453,22 @@ public class PipelineManager {
 
         if (testFiles.isEmpty()) {
             LOGGER.warning("No CSV files provided. Usage: java PipelineManager <file1.csv> <file2.csv> ...");
-            return;
+            return 0;
         }
 
         PipelineManager manager = new PipelineManager(2, 2, 5000);
-        if (!manager.start(testFiles, new CsvParser())) {
-            System.exit(1);
-        }
+        return manager.start(testFiles, new CsvParser()) ? 0 : 1;
+    }
+
+    /**
+     * Logs the given failure as one SEVERE entry and returns the exit code that the
+     * process should end with.
+     *
+     * @param e the failure to report
+     * @return the exit code for the process
+     */
+    static int logFailure(Exception e) {
+        LOGGER.log(Level.SEVERE, "Error: " + e.getMessage(), e);
+        return 1;
     }
 }
