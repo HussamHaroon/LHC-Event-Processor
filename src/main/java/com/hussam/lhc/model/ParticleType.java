@@ -1,7 +1,7 @@
 package com.hussam.lhc.model;
 
 /**
- * Particle types detected by the LHC that we support for analysis.
+ * Particle types of the simulated events that the application supports.
  * <p>
  * Currently tracks electron, muon, and proton collisions.
  * Can be extended to support more particle types as needed.

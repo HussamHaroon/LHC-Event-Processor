@@ -38,7 +38,7 @@
 
 The LHC Event Processor is a high-throughput, multi-threaded system that simulates particle-event data and processes CSV files containing millions of these events. It filters the events with an energy above 50 GeV and stores them in a PostgreSQL database.
 
-This project demonstrates professional-grade software engineering concepts including concurrent programming using Java's `java.util.concurrent` framework, producer-consumer patterns, streaming I/O for memory efficiency, batch database operations, and REST API development with Spring Boot. The architecture is specifically designed to handle the scale and complexity of particle physics data processing, where millions of events must be processed in real-time with strict memory and performance constraints.
+This project demonstrates professional-grade software engineering concepts including concurrent programming using Java's `java.util.concurrent` framework, producer-consumer patterns, streaming I/O for memory efficiency, batch database operations, and REST API development with Spring Boot. It was built to practise the patterns that large event-processing pipelines use.
 
 The system processes a file of 500,000 events in 10.6 to 16.7 seconds on the test machine (see [Performance Benchmarks](#performance-benchmarks)) while keeping its memory footprint low through bounded queues and streaming data processing.
 

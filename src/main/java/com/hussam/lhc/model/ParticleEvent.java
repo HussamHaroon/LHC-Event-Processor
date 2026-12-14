@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Represents a single particle collision event detected by the LHC.
+ * Represents a single simulated particle collision event.
  * <p>
  * This class is immutable for thread-safety in our concurrent pipeline.
  * All fields are validated at construction time to ensure data integrity.
